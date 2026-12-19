@@ -31,7 +31,10 @@ jobs:
       - name: Upload release artifacts
         uses: softprops/action-gh-release@v2
         with:
-          files: release/**/*.exe
+          # Only the portable build. release/win-unpacked/ also holds .exe files (the raw app binary,
+          # elevate.exe) that aren't usable downloads.
+          files: release/MealPlanner-*-portable.exe
+          fail_on_unmatched_files: true
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
