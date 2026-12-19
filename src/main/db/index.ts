@@ -43,7 +43,121 @@ function getSchemaPath(): string {
   return fromCwd
 }
 
-interface CategoryRow { id: number; name: string }
+function removeSidecars(dbFile: string): void {
+  for (const ext of ['-wal', '-shm']) fs.rmSync(dbFile + ext, { force: true })
+}
+
+/**
+ * Week keys must be the local Saturday. Up to v1.0.4 the key was formatted in UTC, so depending on the time of
+ * day it could land on the Sunday after (timezones behind UTC) or the Friday before (timezones ahead), and a
+ * week's plan ended up split across two keys. Snap those rows back onto their Saturday.
+ * Where both keys hold the same slot, a filled slot beats an empty one, and otherwise the newer row wins.
+ * Self-limiting: once no Sunday/Friday keys remain this does nothing.
+ */
+function migrateWeekStarts(db: Database.Database, dbPath: string): void {
+  const bad = db.prepare(
+    `SELECT DISTINCT weekStart, strftime('%w', weekStart) AS w
+     FROM calendar_slots WHERE strftime('%w', weekStart) IN ('0', '5') ORDER BY weekStart`
+  ).all() as { weekStart: string; w: string }[]
+  if (bad.length === 0) return
+
+  // Keep a copy of the data as it was, once, before rewriting anything.
+  const safetyCopy = path.join(path.dirname(dbPath), 'vibemeal.before-week-fix.db')
+  if (!fs.existsSync(safetyCopy)) db.prepare('VACUUM INTO ?').run(safetyCopy)
+
+  const shifted = db.prepare('SELECT date(?, ?) AS d')
+  const rowsFor = db.prepare('SELECT id, dayOfWeek, slot, value FROM calendar_slots WHERE weekStart = ?')
+  const existingFor = db.prepare('SELECT id, value FROM calendar_slots WHERE weekStart = ? AND dayOfWeek = ? AND slot = ?')
+  const move = db.prepare('UPDATE calendar_slots SET weekStart = ? WHERE id = ?')
+  const del = db.prepare('DELETE FROM calendar_slots WHERE id = ?')
+  const filled = (v: string | null) => v != null && v !== ''
+
+  const run = db.transaction(() => {
+    for (const { weekStart, w } of bad) {
+      const target = (shifted.get(weekStart, w === '0' ? '-1 day' : '+1 day') as { d: string }).d
+      const rows = rowsFor.all(weekStart) as { id: number; dayOfWeek: number; slot: string; value: string | null }[]
+      for (const row of rows) {
+        const existing = existingFor.get(target, row.dayOfWeek, row.slot) as { id: number; value: string | null } | undefined
+        if (!existing) {
+          move.run(target, row.id)
+        } else if (filled(row.value) && (!filled(existing.value) || row.id > existing.id)) {
+          del.run(existing.id)
+          move.run(target, row.id)
+        } else {
+          del.run(row.id)
+        }
+      }
+    }
+  })
+  run()
+  logger.info('Migration: moved week keys onto their Saturday', { weeks: bad.map((b) => b.weekStart).join(', ') })
+}
+
+/** Returns a user-facing reason the file can't be restored, or null if it looks like one of our databases. */
+function describeBackupProblem(file: string): string | null {
+  let candidate: Database.Database | null = null
+  try {
+    candidate = new Database(file, { readonly: true, fileMustExist: true })
+    if (candidate.pragma('integrity_check', { simple: true }) !== 'ok') return 'That backup file is damaged and can’t be restored.'
+    const tables = new Set(
+      (candidate.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((r) => r.name)
+    )
+    const required = ['categories', 'meals', 'meal_ingredients', 'calendar_slots', 'essentials']
+    if (required.some((t) => !tables.has(t))) return 'That file isn’t a Meal & Shopping Planner backup.'
+    return null
+  } catch {
+    return 'That file isn’t a valid database.'
+  } finally {
+    candidate?.close()
+  }
+}
+
+/** Write a consistent copy of the open database (including changes still in the WAL) to `dest`. */
+export async function backupDbTo(dest: string): Promise<void> {
+  const current = getDb()
+  if (path.resolve(dest) === path.resolve(getDbPath())) throw new Error('Choose a different location — that is the live database file.')
+  fs.rmSync(dest, { force: true })
+  await current.backup(dest)
+}
+
+/**
+ * Replace the live database with `src`. The file is validated first and the current data is kept beside the
+ * database as `vibemeal.db.before-restore`; if the restored file can't be opened, that copy is put back.
+ */
+export async function restoreDbFrom(src: string): Promise<{ success: boolean; error?: string }> {
+  const dbPath = getDbPath()
+  if (path.resolve(src) === path.resolve(dbPath)) return { success: false, error: 'That is the database already in use.' }
+
+  // Validate a private copy so we never leave -wal/-shm files next to the user's backup.
+  const candidate = dbPath + '.restore-candidate'
+  const safety = dbPath + '.before-restore'
+  try {
+    fs.copyFileSync(src, candidate)
+    const problem = describeBackupProblem(candidate)
+    if (problem) return { success: false, error: problem }
+    removeSidecars(candidate)
+
+    await backupDbTo(safety)
+    closeDb()
+    try {
+      removeSidecars(dbPath)
+      fs.copyFileSync(candidate, dbPath)
+      getDb()
+    } catch (err) {
+      closeDb()
+      removeSidecars(dbPath)
+      fs.copyFileSync(safety, dbPath)
+      getDb()
+      const message = err instanceof Error ? err.message : String(err)
+      logger.error(`Restore failed; previous data put back: ${message}`)
+      return { success: false, error: `Restore failed, so your data was left as it was. (${message})` }
+    }
+    return { success: true }
+  } finally {
+    fs.rmSync(candidate, { force: true })
+    removeSidecars(candidate)
+  }
+}
 
 function getCatId(db: Database.Database, name: string): number {
   const row = db.prepare('SELECT id FROM categories WHERE name = ? LIMIT 1').get(name) as { id: number } | undefined
@@ -166,6 +280,11 @@ export function getDb(): Database.Database {
         logger.info('Migration: added essentials.categoryId')
       }
     } catch (e) { logger.error('Migration failed', { error: e }) }
+    try {
+      migrateWeekStarts(db, dbPath)
+    } catch (e) {
+      logger.error(`Week-key migration failed: ${e instanceof Error ? e.message : String(e)}`)
+    }
     const mealCount = db.prepare('SELECT COUNT(*) as c FROM meals').get() as { c: number }
     if (mealCount.c === 0) seedDefaultMeals(db)
     const essCount = db.prepare('SELECT COUNT(*) as c FROM essentials').get() as { c: number }

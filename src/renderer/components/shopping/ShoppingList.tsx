@@ -1,3 +1,4 @@
+import { errorMessage } from '../../errors'
 import { useState, useEffect } from 'react'
 import type { GroupedItem } from '../../types'
 
@@ -45,7 +46,7 @@ export function ShoppingList() {
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorMessage(e))
     }
   }
 
@@ -60,7 +61,7 @@ export function ShoppingList() {
       a.click()
       URL.revokeObjectURL(url)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorMessage(e))
     }
   }
 

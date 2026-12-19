@@ -16,7 +16,6 @@ export interface GroupedItem {
 export function generateShoppingList(weekStart: string): GroupedItem[] {
   const db = getDb()
   const categories = listCategories()
-  const catMap = new Map(categories.map((c) => [c.id, c]))
   const otherCat = categories.find((c) => c.name === 'Other') ?? categories[0]
   const defaultCatId = otherCat.id
 
@@ -62,6 +61,12 @@ export function generateShoppingList(weekStart: string): GroupedItem[] {
   }
   result.sort((a, b) => a.sortOrder - b.sortOrder)
   return result
+}
+
+/** Every ingredient name the app has a category for, so the meal form can pre-fill it. */
+export function listIngredientCategories(): { ingredientName: string; categoryId: number }[] {
+  const db = getDb()
+  return db.prepare('SELECT ingredientName, categoryId FROM ingredient_category ORDER BY ingredientName').all() as { ingredientName: string; categoryId: number }[]
 }
 
 export function setIngredientCategory(ingredientName: string, categoryId: number): void {

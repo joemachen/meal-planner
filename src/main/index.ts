@@ -1,8 +1,9 @@
 import path from 'path'
 import fs from 'fs'
-import { app, BrowserWindow, screen, ipcMain, dialog } from 'electron'
+import { app, BrowserWindow, screen, ipcMain, dialog, shell } from 'electron'
+import type { IpcMainInvokeEvent } from 'electron'
 import { logger, logErrorToErrorsFile } from './logger'
-import { getDb, getDbPathForSettings, closeDb } from './db'
+import { getDb, getDbPathForSettings, closeDb, backupDbTo, restoreDbFrom } from './db'
 import * as categoriesDb from './db/categories'
 import * as mealsDb from './db/meals'
 import * as calendarDb from './db/calendar'
@@ -32,6 +33,23 @@ function createWindow(): void {
     title: 'Meal & Shopping Planner',
   })
 
+  // The window only ever shows the app itself. Links to the web open in the user's browser instead of
+  // a new Electron window or navigating the app away.
+  const devUrl = process.env.VITE_DEV_SERVER_URL
+  const isAppUrl = (url: string) => (devUrl ? url.startsWith(devUrl) : url.startsWith('file://'))
+  const openInBrowser = (url: string) => {
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url)
+  }
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    openInBrowser(url)
+    return { action: 'deny' }
+  })
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (isAppUrl(url)) return
+    event.preventDefault()
+    openInBrowser(url)
+  })
+
   if (process.env.VITE_DEV_SERVER_URL) {
     mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL)
   } else {
@@ -45,10 +63,11 @@ function createWindow(): void {
 }
 
 function registerHandlers(): void {
-  const wrap = (channel: string, fn: (...args: unknown[]) => unknown) => {
+  // The renderer is our own code, so argument types are asserted here rather than validated.
+  const wrap = <A extends unknown[]>(channel: string, fn: (event: IpcMainInvokeEvent, ...args: A) => unknown) => {
     ipcMain.handle(channel, async (event, ...args) => {
       try {
-        return await fn(event, ...args)
+        return await fn(event, ...(args as A))
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
         const stack = err instanceof Error ? err.stack : undefined
@@ -116,37 +135,33 @@ function registerHandlers(): void {
 
   wrap('settings:getDbPath', () => getDbPathForSettings())
 
-  ipcMain.handle('settings:backupDb', async () => {
-    const dbPath = getDbPathForSettings()
+  wrap('ingredients:listKnown', () => shoppingDb.listIngredientCategories())
+
+  wrap('settings:backupDb', async () => {
     const { canceled, filePath } = await dialog.showSaveDialog(mainWindow!, {
       title: 'Save database backup',
       defaultPath: `meal-planner-backup-${new Date().toISOString().slice(0, 10)}.db`,
       filters: [{ name: 'Database', extensions: ['db'] }],
     })
-    if (!canceled && filePath) {
-      fs.copyFileSync(dbPath, filePath)
-      logger.info('Database backed up', { dest: filePath })
-      return { success: true }
-    }
-    return { success: false }
+    if (canceled || !filePath) return { success: false }
+    await backupDbTo(filePath)
+    logger.info(`Database backed up to ${filePath}`)
+    return { success: true }
   })
 
-  ipcMain.handle('settings:restoreDb', async () => {
+  wrap('settings:restoreDb', async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow!, {
       title: 'Restore from backup',
       filters: [{ name: 'Database', extensions: ['db'] }],
       properties: ['openFile'],
     })
-    if (!canceled && filePaths[0]) {
-      const dbPath = getDbPathForSettings()
-      closeDb()
-      fs.copyFileSync(filePaths[0], dbPath)
-      getDb()
-      logger.info('Database restored', { src: filePaths[0] })
+    if (canceled || !filePaths[0]) return { success: false }
+    const result = await restoreDbFrom(filePaths[0])
+    if (result.success) {
+      logger.info(`Database restored from ${filePaths[0]}`)
       mainWindow?.webContents.reload()
-      return { success: true }
     }
-    return { success: false }
+    return result
   })
 
   ipcMain.on('window:close', () => { mainWindow?.close() })

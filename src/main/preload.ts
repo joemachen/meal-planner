@@ -48,6 +48,10 @@ const api = {
     generate: (weekStart: string) => ipcRenderer.invoke('shopping:generate', weekStart),
     setIngredientCategory: (ingredientName: string, categoryId: number) => ipcRenderer.invoke('shopping:setIngredientCategory', ingredientName, categoryId),
   },
+  // Known ingredient → category mappings (for pre-filling the meal form)
+  ingredients: {
+    listKnown: () => ipcRenderer.invoke('ingredients:listKnown'),
+  },
   // Settings
   settings: {
     getDbPath: () => ipcRenderer.invoke('settings:getDbPath'),

@@ -90,10 +90,14 @@ declare global {
         generate: (weekStart: string) => Promise<GroupedItem[]>
         setIngredientCategory: (ingredientName: string, categoryId: number) => Promise<void>
       }
+      ingredients: {
+        listKnown: () => Promise<{ ingredientName: string; categoryId: number }[]>
+      }
       settings: {
         getDbPath: () => Promise<string>
         backupDb: () => Promise<{ success: boolean }>
-        restoreDb: () => Promise<{ success: boolean }>
+        /** `error` is set when a file was chosen but could not be restored; a cancelled dialog has none. */
+        restoreDb: () => Promise<{ success: boolean; error?: string }>
       }
       window: {
         close: () => void

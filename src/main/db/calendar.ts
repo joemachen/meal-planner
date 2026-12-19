@@ -12,12 +12,21 @@ export interface CalendarSlot {
   value: string | null
 }
 
+// Format in LOCAL time. toISOString() is UTC, which shifts the date by a day for part of every day
+// (evenings west of UTC, mornings east of it) and made the week key flip between Saturday and Sunday/Friday.
+function toLocalIsoDate(d: Date): string {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
 function getSaturdayOfWeek(d: Date): string {
   const day = d.getDay()
   const satOffset = day === 6 ? 0 : -(day + 1)
   const sat = new Date(d)
   sat.setDate(d.getDate() + satOffset)
-  return sat.toISOString().slice(0, 10)
+  return toLocalIsoDate(sat)
 }
 
 export function getCurrentWeekStart(): string {

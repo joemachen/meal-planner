@@ -89,4 +89,8 @@ Week identity: single Saturday date (ISO string) for "this week" (rolling curren
 
 - **Ingredient normalization**: Trim, lowercase (or consistent case) when storing and when grouping for shopping list.
 - **Current week**: Computed in main or renderer as "this Saturday 00:00" through "next Friday 23:59"; calendar_slots keyed by that Saturday date.
+- **Week key is a local date**: `weekStart` is the local Saturday formatted as `YYYY-MM-DD` — never via `toISOString()` (UTC), which shifts it by a day for part of every day. `migrateWeekStarts` in `db/index.ts` moves rows that older versions keyed to a Sunday/Friday back onto their Saturday (after writing `vibemeal.before-week-fix.db` beside the database).
+- **Deleting things that are referenced**: deleting a meal also deletes calendar and favourite slots that point at it; deleting a category moves its ingredients *and* single items to "Other" ("Other" itself can't be deleted).
+- **Ingredient categories are global**: one category per ingredient name (`ingredient_category`), shared by every meal. The meal form pre-fills it from `ingredients:listKnown`; repeated ingredients in one meal are merged on save.
+- **Backup / restore**: backup uses SQLite's online backup (includes writes still in the WAL). Restore validates the file first, keeps the replaced data as `vibemeal.db.before-restore`, and puts it back if the restored file won't open.
 - **Clear calendar**: Deletes (or nullifies) all slots for current week only; no change to meals or essentials.

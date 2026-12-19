@@ -1,3 +1,4 @@
+import { errorMessage } from '../../errors'
 import { useState, useEffect } from 'react'
 import type { Meal, MealIngredient, Category } from '../../types'
 
@@ -11,7 +12,11 @@ export function MealLibrary() {
   const [editingId, setEditingId] = useState<number | null>(null)
   const [formOpen, setFormOpen] = useState(false)
   const [formTitle, setFormTitle] = useState('')
-  const [formIngredients, setFormIngredients] = useState<(MealIngredient & { categoryId?: number })[]>([])
+  // categoryTouched: the user picked this row's category by hand, so typing a known name must not override it.
+  const [formIngredients, setFormIngredients] = useState<(MealIngredient & { categoryTouched?: boolean })[]>([])
+  // Ingredient name (normalised) → the category it already has. A category belongs to the ingredient, not the
+  // meal, so the form pre-fills it; otherwise saving a new row would reset a known ingredient to "Other".
+  const [knownCategories, setKnownCategories] = useState<Record<string, number>>({})
   const [error, setError] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
 
@@ -21,6 +26,7 @@ export function MealLibrary() {
     if (typeof window.vibemeal === 'undefined') return
     window.vibemeal.meals.list().then(setMeals).catch((e) => setError(String(e)))
     window.vibemeal.categories.list().then(setCategories).catch(() => {})
+    loadKnownCategories()
   }, [])
 
   useEffect(() => {
@@ -40,6 +46,12 @@ export function MealLibrary() {
       return () => clearTimeout(t)
     }
   }, [toast])
+
+  const loadKnownCategories = () => {
+    window.vibemeal.ingredients.listKnown()
+      .then((rows) => setKnownCategories(Object.fromEntries(rows.map((r) => [r.ingredientName, r.categoryId]))))
+      .catch(() => {})
+  }
 
   const loadMeals = () => {
     window.vibemeal.meals.list().then(setMeals).catch((e) => setError(String(e)))
@@ -81,8 +93,14 @@ export function MealLibrary() {
     setFormIngredients((prev) => {
       const next = [...prev]
       if (field === 'quantity') next[index] = { ...next[index], quantity: Math.max(1, Number(value) || 1) }
-      else if (field === 'categoryId') next[index] = { ...next[index], categoryId: Number(value) || defaultCategoryId }
-      else next[index] = { ...next[index], ingredientName: String(value) }
+      else if (field === 'categoryId') next[index] = { ...next[index], categoryId: Number(value) || defaultCategoryId, categoryTouched: true }
+      else {
+        const ingredientName = String(value)
+        const known = knownCategories[ingredientName.trim().toLowerCase()]
+        const row = { ...next[index], ingredientName }
+        if (known !== undefined && !row.categoryTouched) row.categoryId = known
+        next[index] = row
+      }
       return next
     })
   }
@@ -117,20 +135,21 @@ export function MealLibrary() {
       setFormTitle('')
       setFormIngredients([{ ingredientName: '', quantity: 1, categoryId: defaultCategoryId }])
       loadMeals()
+      loadKnownCategories()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorMessage(e))
     }
   }
 
   const deleteMeal = async (id: number) => {
-    if (!confirm('Delete this meal?')) return
+    if (!confirm('Delete this meal? It will also be removed from the calendar and from any favourite meal plans.')) return
     setError(null)
     try {
       await window.vibemeal.meals.delete(id)
       if (editingId === id) { setEditingId(null); setFormOpen(false); setFormTitle(''); setFormIngredients([{ ingredientName: '', quantity: 1, categoryId: defaultCategoryId }]) }
       loadMeals()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorMessage(e))
     }
   }
 
@@ -183,6 +202,7 @@ export function MealLibrary() {
                   value={ing.ingredientName}
                   onChange={(e) => updateIngredient(i, 'ingredientName', e.target.value)}
                   placeholder="e.g. ground beef"
+                  list="known-ingredients"
                   style={{ flex: 1, minWidth: 120 }}
                 />
                 <select
@@ -199,6 +219,9 @@ export function MealLibrary() {
                 </button>
               </div>
             ))}
+            <datalist id="known-ingredients">
+              {Object.keys(knownCategories).map((name) => <option key={name} value={name} />)}
+            </datalist>
             <button type="button" onClick={addIngredientRow}>+ Add ingredient</button>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>

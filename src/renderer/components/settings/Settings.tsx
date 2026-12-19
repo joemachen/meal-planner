@@ -1,3 +1,4 @@
+import { errorMessage } from '../../errors'
 import { useState, useEffect } from 'react'
 import type { Category } from '../../types'
 import type { Theme } from '../../App'
@@ -56,19 +57,19 @@ export function Settings({ theme, setTheme }: SettingsProps) {
       setShowForm(false)
       loadCategories()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorMessage(e))
     }
   }
 
   const deleteCategory = async (id: number) => {
-    if (!confirm('Delete this category? Ingredients using it will move to Other.')) return
+    if (!confirm('Delete this category? Ingredients and single items using it will move to Other.')) return
     setError(null)
     try {
       await window.vibemeal.categories.delete(id)
       loadCategories()
       if (editingId === id) { setEditingId(null); setShowForm(false) }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorMessage(e))
     }
   }
 
@@ -79,7 +80,7 @@ export function Settings({ theme, setTheme }: SettingsProps) {
       const result = await window.vibemeal.settings.backupDb()
       if (result.success) setMessage('Backup saved successfully.')
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorMessage(e))
     }
   }
 
@@ -88,10 +89,11 @@ export function Settings({ theme, setTheme }: SettingsProps) {
     setError(null)
     setMessage(null)
     try {
-      await window.vibemeal.settings.restoreDb()
-      // Page reloads automatically on success
+      const result = await window.vibemeal.settings.restoreDb()
+      // Page reloads automatically on success; a rejected file comes back with the reason.
+      if (!result.success && result.error) setError(result.error)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorMessage(e))
     }
   }
 
@@ -198,9 +200,12 @@ export function Settings({ theme, setTheme }: SettingsProps) {
               </span>
               <span>
                 <button type="button" onClick={() => startEdit(c)}>Edit</button>
-                <button type="button" className="danger" onClick={() => deleteCategory(c.id)} style={{ marginLeft: 8 }}>
-                  Delete
-                </button>
+                {/* "Other" is the fallback that deleted categories' items move to, so it can't be deleted. */}
+                {c.name !== 'Other' && (
+                  <button type="button" className="danger" onClick={() => deleteCategory(c.id)} style={{ marginLeft: 8 }}>
+                    Delete
+                  </button>
+                )}
               </span>
             </li>
           ))}

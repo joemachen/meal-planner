@@ -39,6 +39,18 @@ export function getMealIngredients(mealId: number): MealIngredient[] {
   return rows
 }
 
+/** Normalise names and fold repeats of the same ingredient into one row (the table allows one per meal). */
+function mergeIngredients(ingredients: MealIngredient[]): { name: string; quantity: number }[] {
+  const totals = new Map<string, number>()
+  for (const ing of ingredients) {
+    const name = normalize(ing.ingredientName)
+    if (!name) continue
+    const qty = Math.max(1, Math.floor(ing.quantity) || 1)
+    totals.set(name, (totals.get(name) ?? 0) + qty)
+  }
+  return [...totals].map(([name, quantity]) => ({ name, quantity }))
+}
+
 export function createMeal(title: string, ingredients: MealIngredient[]): Meal {
   const db = getDb()
   const titleStr = typeof title === 'string' ? title : String(title ?? '')
@@ -47,10 +59,7 @@ export function createMeal(title: string, ingredients: MealIngredient[]): Meal {
   const run = db.transaction(() => {
     const result = db.prepare('INSERT INTO meals (title) VALUES (?)').run(titleStr.trim())
     const mealId = result.lastInsertRowid as number
-    for (const ing of ingredients) {
-      const qty = Math.max(1, Math.floor(ing.quantity) || 1)
-      ins.run(mealId, normalize(ing.ingredientName), qty)
-    }
+    for (const ing of mergeIngredients(ingredients)) ins.run(mealId, ing.name, ing.quantity)
     return mealId
   })
 
@@ -67,10 +76,7 @@ export function updateMeal(id: number, title: string, ingredients: MealIngredien
   const run = db.transaction(() => {
     db.prepare('UPDATE meals SET title = ? WHERE id = ?').run(titleStr.trim(), id)
     db.prepare('DELETE FROM meal_ingredients WHERE mealId = ?').run(id)
-    for (const ing of ingredients) {
-      const qty = Math.max(1, Math.floor(ing.quantity) || 1)
-      ins.run(id, normalize(ing.ingredientName), qty)
-    }
+    for (const ing of mergeIngredients(ingredients)) ins.run(id, ing.name, ing.quantity)
   })
 
   run()
@@ -80,6 +86,12 @@ export function updateMeal(id: number, title: string, ingredients: MealIngredien
 
 export function deleteMeal(id: number): boolean {
   const db = getDb()
-  const result = db.prepare('DELETE FROM meals WHERE id = ?').run(id)
-  return result.changes > 0
+  // Slots store the meal id as text with no foreign key, so clear them here or they'd show as "Meal #id".
+  const run = db.transaction(() => {
+    const ref = String(id)
+    db.prepare("DELETE FROM calendar_slots WHERE valueType = 'meal' AND value = ?").run(ref)
+    db.prepare("DELETE FROM favourite_meal_plan_slots WHERE valueType = 'meal' AND value = ?").run(ref)
+    return db.prepare('DELETE FROM meals WHERE id = ?').run(id).changes > 0
+  })
+  return run()
 }

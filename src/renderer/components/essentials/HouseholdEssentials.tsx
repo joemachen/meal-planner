@@ -1,3 +1,4 @@
+import { errorMessage } from '../../errors'
 import { useState, useEffect } from 'react'
 import type { Essential, Category } from '../../types'
 
@@ -56,7 +57,7 @@ export function HouseholdEssentials() {
       setFormName('')
       loadEssentials()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorMessage(e))
     }
   }
 
@@ -68,7 +69,7 @@ export function HouseholdEssentials() {
       if (editingId === id) { setEditingId(null); setFormOpen(false); setFormName('') }
       loadEssentials()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorMessage(e))
     }
   }
 
@@ -78,7 +79,7 @@ export function HouseholdEssentials() {
       await window.vibemeal.essentials.setActive(id, isActive)
       loadEssentials()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorMessage(e))
     }
   }
 

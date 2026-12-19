@@ -82,11 +82,6 @@ export function Instructions() {
           target="_blank"
           rel="noreferrer"
           style={{ color: 'var(--accent)', textDecoration: 'underline', wordBreak: 'break-all' }}
-          onClick={(e) => {
-            e.preventDefault()
-            // In Electron, window.open opens in the system browser
-            window.open(GITHUB_RELEASES_URL, '_blank')
-          }}
         >
           {GITHUB_RELEASES_URL}
         </a>

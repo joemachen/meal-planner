@@ -1,3 +1,4 @@
+import { errorMessage } from '../../errors'
 import { useState, useEffect } from 'react'
 import type { Meal, CalendarSlot, FavouriteMealPlan } from '../../types'
 
@@ -113,7 +114,7 @@ export function WeeklyCalendar() {
       setSlots(updated)
       setEditing(null)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorMessage(e))
     }
   }
 
@@ -126,7 +127,7 @@ export function WeeklyCalendar() {
       setSlots([])
       setEditing(null)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorMessage(e))
     }
   }
 
@@ -145,7 +146,7 @@ export function WeeklyCalendar() {
       setSaveMessage('Calendar saved')
       window.setTimeout(() => setSaveMessage(null), 3000)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorMessage(e))
     }
   }
 
@@ -174,7 +175,7 @@ export function WeeklyCalendar() {
       setFavouritePlanName('')
       loadFavourites()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorMessage(e))
     }
   }
 
@@ -189,7 +190,7 @@ export function WeeklyCalendar() {
       setSaveMessage('Meal plan restored')
       window.setTimeout(() => setSaveMessage(null), 3000)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorMessage(e))
     }
   }
 
@@ -200,7 +201,7 @@ export function WeeklyCalendar() {
       await window.vibemeal.favourites.delete(id)
       loadFavourites()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorMessage(e))
     }
   }
 
